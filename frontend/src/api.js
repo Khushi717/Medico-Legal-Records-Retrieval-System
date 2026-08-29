@@ -1,7 +1,7 @@
 import axios from 'axios'
 
 const client = axios.create({
-  baseURL: 'http://127.0.0.1:8000',
+  baseURL: 'http://127.0.0.1:8080',
 })
 
 export const api = {
@@ -47,6 +47,13 @@ export const api = {
   // Demo
   loadDemoData: () => client.post('/demo/load').then(r => r.data),
   simulateTampering: (id) => client.post(`/records/${id}/simulate-tampering`).then(r => r.data),
+
+  // AI Investigation Assistant
+  investigate: (payload) => client.post('/api/investigate', payload).then(r => r.data),
+  getCaseRecords: (caseId, params = {}) => client.get(`/api/cases/${caseId}/records`, { params }).then(r => r.data),
+  getCaseAudit: (caseId, params = {}) => client.get(`/api/cases/${caseId}/audit`, { params }).then(r => r.data),
+  getCaseTimeline: (caseId, params = {}) => client.get(`/api/cases/${caseId}/timeline`, { params }).then(r => r.data),
+  getCaseIntegrity: (caseId, params = {}) => client.get(`/api/cases/${caseId}/integrity`, { params }).then(r => r.data),
 }
 
 export default api

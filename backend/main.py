@@ -23,6 +23,15 @@ from audit import append_audit_event, verify_audit_chain
 from integrity import verify_integrity, compute_integrity_report
 from comparison import compare_texts
 from demo_data import load_demo_data, simulate_tampering
+import schemas
+from investigation import (
+    run_investigation,
+    search_case_records,
+    search_case_audit_events,
+    generate_case_timeline,
+    verify_case_integrity_and_ledger,
+    verify_case_authorization,
+)
 
 Base.metadata.create_all(bind=engine)
 
@@ -117,9 +126,12 @@ async def upload_record(
             not (file.filename or "").lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are accepted.")
 
-    existing = db.query(models.Record).filter(models.Record.case_id == case_id).first()
+    existing = db.query(models.Record).filter(
+        models.Record.case_id == case_id,
+        models.Record.record_type == record_type
+    ).first()
     if existing:
-        raise HTTPException(status_code=400, detail=f"A record with case_id '{case_id}' already exists.")
+        raise HTTPException(status_code=400, detail=f"A record with case_id '{case_id}' and type '{record_type}' already exists.")
 
     file_bytes = await file.read()
     if len(file_bytes) > MAX_UPLOAD_BYTES:
@@ -524,3 +536,71 @@ def demo_simulate_tampering(record_id: int, db: Session = Depends(get_db)):
     if not result.get("success"):
         raise HTTPException(status_code=400, detail=result.get("error", "Unable to simulate tampering."))
     return result
+
+
+# ---------------------------------------------------------------------------
+# AI Investigation Assistant & Case APIs
+# ---------------------------------------------------------------------------
+
+@app.post("/api/investigate")
+def api_investigate(req: schemas.InvestigationQueryRequest, db: Session = Depends(get_db)):
+    return run_investigation(db, req.model_dump())
+
+
+@app.get("/api/cases/{case_id}/records")
+def get_case_records(
+    case_id: str,
+    user_id: str = "USER-001",
+    role: str = "INVESTIGATOR",
+    organization: str = "MedLegal-Corp",
+    db: Session = Depends(get_db)
+):
+    if not verify_case_authorization(user_id, role, organization, case_id):
+        raise HTTPException(status_code=403, detail="Access denied. You are not authorized to access this case.")
+    return search_case_records(db, case_id)
+
+
+@app.get("/api/cases/{case_id}/audit")
+def get_case_audit(
+    case_id: str,
+    user_id: str = "USER-001",
+    role: str = "INVESTIGATOR",
+    organization: str = "MedLegal-Corp",
+    db: Session = Depends(get_db)
+):
+    if not verify_case_authorization(user_id, role, organization, case_id):
+        raise HTTPException(status_code=403, detail="Access denied. You are not authorized to access this case.")
+    records = search_case_records(db, case_id)
+    rec_ids = [r["id"] for r in records]
+    return search_case_audit_events(db, rec_ids)
+
+
+@app.get("/api/cases/{case_id}/timeline")
+def get_case_timeline(
+    case_id: str,
+    user_id: str = "USER-001",
+    role: str = "INVESTIGATOR",
+    organization: str = "MedLegal-Corp",
+    db: Session = Depends(get_db)
+):
+    if not verify_case_authorization(user_id, role, organization, case_id):
+        raise HTTPException(status_code=403, detail="Access denied. You are not authorized to access this case.")
+    records = search_case_records(db, case_id)
+    rec_ids = [r["id"] for r in records]
+    audit_events = search_case_audit_events(db, rec_ids)
+    integrity_data = verify_case_integrity_and_ledger(db, records)
+    return generate_case_timeline(records, audit_events, integrity_data)
+
+
+@app.get("/api/cases/{case_id}/integrity")
+def get_case_integrity(
+    case_id: str,
+    user_id: str = "USER-001",
+    role: str = "INVESTIGATOR",
+    organization: str = "MedLegal-Corp",
+    db: Session = Depends(get_db)
+):
+    if not verify_case_authorization(user_id, role, organization, case_id):
+        raise HTTPException(status_code=403, detail="Access denied. You are not authorized to access this case.")
+    records = search_case_records(db, case_id)
+    return verify_case_integrity_and_ledger(db, records)

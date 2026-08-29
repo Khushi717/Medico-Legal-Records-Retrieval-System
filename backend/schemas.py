@@ -76,3 +76,56 @@ class CorrectionApproveRequest(BaseModel):
 class CorrectionRejectRequest(BaseModel):
     reviewed_by: str = "Reviewer B"
     review_comment: Optional[str] = ""
+
+
+class InvestigationQueryRequest(BaseModel):
+    query: str
+    user_id: Optional[str] = "USER-001"
+    role: Optional[str] = "INVESTIGATOR"
+    organization: Optional[str] = "MedLegal-Corp"
+    case_id: Optional[str] = None
+
+
+class StructuredQuery(BaseModel):
+    case_id: Optional[str] = None
+    request_records: bool = True
+    request_audit: bool = True
+    request_integrity: bool = True
+    request_timeline: bool = True
+    specific_record_id: Optional[str] = None
+    intent: str = "GENERAL_INVESTIGATION"
+
+
+class AuditIssue(BaseModel):
+    record_id: Optional[str] = None
+    event: str
+    timestamp: Optional[str] = None
+    severity: str = "HIGH"
+    details: str
+    requires_review: bool = True
+
+
+class TimelineEvent(BaseModel):
+    timestamp: str
+    event_type: str
+    record_id: Optional[str] = None
+    actor: str = "System"
+    description: str
+    details: Optional[str] = ""
+
+
+class InvestigationResult(BaseModel):
+    case_id: str
+    authorized: bool = True
+    explanation: str
+    facts: List[str] = []
+    interpretations: List[str] = []
+    record_count: int = 0
+    verified_count: int = 0
+    mismatch_count: int = 0
+    records: List[dict] = []
+    audit_event_count: int = 0
+    audit_events: List[dict] = []
+    audit_issues: List[dict] = []
+    timeline: List[dict] = []
+    suggested_actions: List[dict] = []

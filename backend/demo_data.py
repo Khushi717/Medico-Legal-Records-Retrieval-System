@@ -50,6 +50,72 @@ DEMO_RECORDS = [
             "DOCTOR": "DR. B",
         },
     },
+    {
+        "case_id": "CASE-101",
+        "patient_id": "PAT-101",
+        "record_type": "Injury Report",
+        "record_date": "2026-08-20",
+        "fields": {
+            "PATIENT ID": "PAT-101",
+            "AGE": "29",
+            "EXAMINATION DATE": "20-08-2026",
+            "FINDING": "BLUNT FORCE TRAUMA TO RIGHT ARM",
+            "DOCTOR": "DR. A",
+        },
+    },
+    {
+        "case_id": "CASE-101",
+        "patient_id": "PAT-101",
+        "record_type": "X-Ray Report",
+        "record_date": "2026-08-21",
+        "fields": {
+            "PATIENT ID": "PAT-101",
+            "AGE": "29",
+            "EXAMINATION DATE": "21-08-2026",
+            "FINDING": "RADIUS FRACTURE CONFIRMED",
+            "RADIOLOGIST": "DR. C",
+        },
+    },
+    {
+        "case_id": "CASE-101",
+        "patient_id": "PAT-101",
+        "record_type": "Laboratory Report",
+        "record_date": "2026-08-22",
+        "fields": {
+            "PATIENT ID": "PAT-101",
+            "AGE": "29",
+            "EXAMINATION DATE": "22-08-2026",
+            "FINDING": "BLOOD PANEL NORMAL, ELEVATED WBC",
+            "LAB TECH": "TECH D",
+        },
+    },
+    {
+        "case_id": "CASE-101",
+        "patient_id": "PAT-101",
+        "record_type": "Doctor Report",
+        "record_date": "2026-08-23",
+        "fields": {
+            "PATIENT ID": "PAT-101",
+            "AGE": "29",
+            "EXAMINATION DATE": "23-08-2026",
+            "FINDING": "CAST APPLIED, SURGERY NOT REQUIRED",
+            "DOCTOR": "DR. A",
+        },
+    },
+    {
+        "case_id": "CASE-101",
+        "patient_id": "PAT-101",
+        "record_type": "Forensic Report",
+        "record_date": "2026-08-24",
+        "simulate_alert": True,
+        "fields": {
+            "PATIENT ID": "PAT-101",
+            "AGE": "29",
+            "EXAMINATION DATE": "24-08-2026",
+            "FINDING": "FORENSIC ASSESSMENT OF INJURY TIMELINE",
+            "EXAMINER": "DR. E",
+        },
+    },
 ]
 
 
@@ -84,11 +150,15 @@ def load_demo_data(db: Session) -> list:
     """Idempotently create demo records if they don't already exist."""
     created = []
     for entry in DEMO_RECORDS:
-        existing = db.query(Record).filter(Record.case_id == entry["case_id"]).first()
+        existing = db.query(Record).filter(
+            Record.case_id == entry["case_id"],
+            Record.record_type == entry["record_type"]
+        ).first()
         if existing:
             continue
 
-        file_name = f"{entry['case_id']}_v1.pdf"
+        safe_type = entry["record_type"].replace(" ", "_")
+        file_name = f"{entry['case_id']}_{safe_type}_v1.pdf"
         file_path = os.path.join(UPLOAD_DIR, file_name)
         _build_pdf(file_path, f"{entry['record_type']} - {entry['case_id']}", entry["fields"])
 
@@ -110,6 +180,7 @@ def load_demo_data(db: Session) -> list:
         db.commit()
         db.refresh(record)
 
+        creator = entry["fields"].get("DOCTOR") or entry["fields"].get("EXAMINER") or entry["fields"].get("RADIOLOGIST") or "Dr. A"
         version = RecordVersion(
             record_id=record.id,
             version_number=1,
@@ -117,14 +188,14 @@ def load_demo_data(db: Session) -> list:
             sha256_hash=file_hash,
             extracted_text=extracted_text,
             change_reason="Original upload",
-            created_by="Dr. A" if entry["case_id"] == "CASE-001" else "Dr. B",
+            created_by=creator,
             status="ORIGINAL",
         )
         db.add(version)
         db.commit()
 
         append_audit_event(db, record.id, "RECORD_CREATED", version.created_by,
-                            details=f"Record {entry['case_id']} created (demo data)")
+                            details=f"Record {entry['case_id']} ({entry['record_type']}) created")
         append_audit_event(db, record.id, "HASH_REGISTERED", "System",
                             details="SHA-256 fingerprint registered for version 1",
                             document_hash=file_hash)
@@ -132,7 +203,11 @@ def load_demo_data(db: Session) -> list:
                             details="Initial integrity check passed",
                             document_hash=file_hash)
 
-        created.append(record.case_id)
+        if entry.get("simulate_alert"):
+            simulate_tampering(db, record)
+
+        if entry["case_id"] not in created:
+            created.append(entry["case_id"])
 
     return created
 
