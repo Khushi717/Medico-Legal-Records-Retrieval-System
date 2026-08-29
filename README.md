@@ -1,0 +1,240 @@
+# Medico-Legal Records Retrieval & Integrity System
+
+A hackathon prototype demonstrating: a medico-legal record can be uploaded,
+cryptographically fingerprinted, versioned, verified for integrity, compared
+across versions, and tracked through a tamper-evident audit chain.
+
+**No blockchain.** Integrity is provided by SHA-256 fingerprinting, immutable
+version history, and a locally hash-linked audit/event chain.
+
+## Problem
+
+Manual medico-legal record systems can make retrieval difficult and make it
+hard to determine whether a record has been altered — and, when it has, to
+tell an authorized correction apart from an unexplained modification.
+
+## Solution
+
+```
+SHA-256
++ Version History
++ Tamper-Evident Audit Chain
++ Change Detection
++ Correction Workflow
++ Explainable Integrity Risk Score
+```
+
+## Architecture
+
+```
+React (Vite) ──axios──▶ FastAPI ──SQLAlchemy──▶ SQLite
+                                        │
+                                        └──▶ Local file storage (backend/uploads/)
+
+Integrity Engine (backend):
+  hashing.py     SHA-256 fingerprinting + PyMuPDF text extraction
+  audit.py       Tamper-evident, hash-linked audit chain
+  comparison.py  Field-by-field version diffing + sensitive-field detection
+  integrity.py   Hash verification + explainable rule-based risk score
+  demo_data.py   Synthetic demo records + "simulate tampering" helper
+```
+
+## Important limitation
+
+The system detects inconsistencies and unauthorized changes based on
+recorded history (hashes, versions, audit events). **It does not determine
+whether a medical or legal correction is factually true**, and it never
+claims a document is "fraudulent" — only that a possible unauthorized
+modification was detected, or that an authorized version change occurred
+through the recorded correction workflow.
+
+---
+
+## 1. Setup
+
+### Backend
+
+```bash
+cd backend
+python3 -m venv venv
+source venv/bin/activate        # Windows: venv\Scripts\activate
+pip install -r requirements.txt
+uvicorn main:app --reload --port 8000
+```
+
+The API will be live at `http://127.0.0.1:8000`. SQLite database
+(`medico_legal.db`) and the `uploads/` folder are created automatically on
+first run.
+
+### Frontend
+
+In a second terminal:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173`.
+
+> The frontend calls the API at `http://127.0.0.1:8000` (see
+> `frontend/src/api.js`). CORS is already configured on the backend for
+> `localhost:5173`.
+
+---
+
+## 2. Demo workflow
+
+1. Open the dashboard and click **Load Demo Data** — creates `CASE-001`
+   (PAT-001) and `CASE-002` (PAT-002) with synthetic PDFs, SHA-256 hashes,
+   and the first three audit events.
+2. Open **CASE-001**. You'll see the registered hash and a 🟢 VERIFIED badge.
+3. Click **Verify Integrity** → 🟢 confirms the hash still matches.
+4. Click **Simulate Tampering (Demo)** — this modifies a *working copy* of
+   the current version's file on disk (bumping AGE) without going through
+   the correction workflow, mimicking an unauthorized edit.
+5. Click **Verify Integrity** again → 🔴 INTEGRITY ALERT, with an
+   Integrity Risk Score and a plain-language "why" list.
+6. Open the **Compare Versions** tab to see the exact field that changed
+   (e.g. `AGE: 32 → 35`).
+7. Click **Request Correction**, give a reason (e.g. "Incorrect age entered
+   in original record"), and upload a corrected PDF.
+8. Go to the **Corrections** tab and click **Approve**. This creates
+   Version 2 with a new SHA-256 hash — Version 1 is preserved, never
+   overwritten.
+9. Open the **Audit Trail** tab to see the full timeline, then click
+   **Verify Audit Chain** → 🟢 AUDIT CHAIN VALID.
+
+---
+
+## 3. API endpoints
+
+```
+GET  /                              Service info + disclaimer
+GET  /records                       List all records
+POST /records/upload                Upload a new record (multipart/form-data)
+GET  /records/{id}                  Record detail + current registered hash
+POST /records/{id}/verify           Re-hash + integrity report + risk score
+
+GET  /records/{id}/versions         Version history
+GET  /records/{id}/compare/{v1}/{v2}  Field-by-field diff between two versions
+
+POST /records/{id}/correction       Submit a correction request (multipart/form-data)
+GET  /corrections                   List all correction requests
+POST /corrections/{id}/approve      Approve → creates new version
+POST /corrections/{id}/reject       Reject → current version unchanged
+
+GET  /records/{id}/audit            Full audit event list
+POST /records/{id}/verify-audit-chain  Validate the hash-linked chain
+
+GET  /search?q=...                  Search by case ID / patient ID / record type
+GET  /dashboard                     Summary stats for the dashboard cards
+
+POST /demo/load                     Load synthetic demo records
+POST /records/{id}/simulate-tampering  Demo-only: tamper a working copy on disk
+```
+
+Interactive API docs are auto-generated by FastAPI at
+`http://127.0.0.1:8000/docs`.
+
+---
+
+## 4. How SHA-256 works (short version)
+
+SHA-256 is a one-way cryptographic hash function: feed it any file's raw
+bytes and it deterministically produces a fixed-length, 256-bit (64
+hex-character) fingerprint. Two properties matter here:
+
+- **Determinism** — the same bytes always produce the same hash, so we can
+  re-hash a file later and compare it to the hash we registered at upload
+  time.
+- **Avalanche effect** — changing even a single byte (e.g. "32" → "35" in
+  an age field) produces a completely different hash. This is what lets a
+  one-character edit be caught as a hash mismatch, without needing to store
+  or compare the whole file byte-by-byte.
+
+SHA-256 does not encrypt or protect the file — it only lets you detect
+whether the exact bytes have changed since the fingerprint was registered.
+
+## 5. How the tamper-evident audit chain works
+
+Every action on a record (created, hash registered, verified, correction
+requested/approved/rejected, version created, etc.) is written as an
+`audit_events` row containing:
+
+- `event_type`, `user`, `timestamp`, `details`
+- `previous_event_hash` — the `event_hash` of the prior event for that
+  record (or a 64-zero "genesis" value for the first event)
+- `event_hash` — SHA-256 of this event's own fields **plus**
+  `previous_event_hash`
+
+Because each event's hash is derived partly from the previous event's hash,
+the events form a chain: modifying, deleting, or reordering any past event
+changes what its neighbors expect to see, breaking the chain from that
+point forward. `verify_audit_chain()` walks every event in order,
+recomputes each hash, and confirms the links — returning `CHAIN_VALID` or
+pinpointing the first broken event (`CHAIN_INVALID`).
+
+This is intentionally **not** a blockchain: there's no distributed
+consensus, no peer network, and no mining — it's a single local ledger
+whose entries are linked so tampering after the fact is detectable. That
+scope is appropriate for a records-integrity prototype.
+
+## 6. Authorized correction vs. unexplained modification
+
+The system tells these apart using recorded history, not by judging the
+content itself:
+
+**Unauthorized modification path:** a file's bytes change → SHA-256
+mismatch on next verification → no correction request exists for that
+change (or the record's status wasn't updated by an approval) → the risk
+score rises and the "why" list names the missing correction as a reason →
+🔴 Possible unauthorized modification detected.
+
+**Authorized correction path:** a correction is requested with a reason →
+a reviewer approves it → a **new version** is created (Version N+1) with
+its own SHA-256 hash → the **original version is preserved, never
+overwritten** → the audit chain records `CORRECTION_REQUESTED` →
+`CORRECTION_APPROVED` → `VERSION_CREATED` → `RECORD_VERIFIED` → 🟢
+Authorized version change.
+
+The system does not prove a correction is factually true. It proves that a
+correction was requested, a reason was given, a named reviewer approved it,
+a new version was created, the old version was preserved, and the whole
+sequence is recorded in a tamper-evident chain.
+
+---
+
+## 7. Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `ModuleNotFoundError: fitz` | `pip install PyMuPDF` inside your venv (already in `requirements.txt`) |
+| CORS errors in the browser console | Make sure the backend is running on port 8000 and the frontend on 5173 — `main.py` only allows those origins by default |
+| `sqlite3.OperationalError: database is locked` | Stop any second `uvicorn` process pointing at the same `medico_legal.db` |
+| Upload fails with "Only PDF files are accepted" | The demo is built around clean, text-based synthetic PDFs; other formats aren't supported |
+| PyMuPDF fails to install on your platform | The app still runs — `extract_pdf_text()` fails soft and returns an empty string, so hashing/versioning/audit still work, but the field-diff view will be empty |
+| Port 8000 or 5173 already in use | `uvicorn main:app --reload --port 8001` and update `baseURL` in `frontend/src/api.js` accordingly |
+
+---
+
+## 8. Future work
+
+- Role-based authentication (real login instead of simulated users)
+- PostgreSQL for multi-user concurrency
+- Cloud/object storage for uploaded files
+- OCR for scanned (non-text) records
+- AI-assisted document understanding for messier real-world PDFs
+- Permissioned blockchain if multi-institution trust is required
+- Digital signatures tied to individual clinician/reviewer identities
+- Real hospital/EHR system integration
+
+## Security basics already in place
+
+- No real patient data anywhere in the codebase
+- Uploaded filenames are sanitized before being written to disk
+- Uploads are capped at 10 MB and restricted to `.pdf`
+- Filesystem paths are never returned directly to the frontend
+- No passwords are stored — simulated users only, by design, for this MVP
+- The system never claims cryptographic verification proves factual truth
